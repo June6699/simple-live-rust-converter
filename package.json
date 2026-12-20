@@ -1,0 +1,15 @@
+{
+  "name": "simple-live-rust-converter",
+  "version": "1.0.0",
+  "description": "Convert Flutter Simple Live exports to Rust simple_live_desktop import JSON.",
+  "private": false,
+  "type": "commonjs",
+  "scripts": {
+    "build": "node build-standalone.js",
+    "test": "node test/converter.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "UNLICENSED"
+}

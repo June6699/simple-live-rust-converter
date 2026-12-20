@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Simple Live Rust 导入转换</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f6f7f9;
+      --card: #fff;
+      --text: #20242a;
+      --muted: #6b7280;
+      --line: #e5e7eb;
+      --accent: #2563eb;
+      --ok: #16794c;
+      --warn: #9a6700;
+      --danger: #b42318;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 15px/1.7 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    main {
+      width: min(860px, calc(100% - 32px));
+      margin: 48px auto 64px;
+    }
+    h1 { margin: 0 0 10px; font-size: 28px; line-height: 1.25; font-weight: 600; }
+    .sub { margin: 0 0 28px; color: var(--muted); }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 22px;
+      margin: 16px 0;
+    }
+    .drop {
+      border: 1.5px dashed #cbd2dc;
+      border-radius: 12px;
+      padding: 34px 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color .15s, background .15s;
+    }
+    .drop:hover, .drop.drag { border-color: var(--accent); background: #f8fbff; }
+    .drop input { display: none; }
+    .drop .name { margin-top: 8px; color: var(--muted); font-size: 13px; word-break: break-all; }
+    .types { display: flex; gap: 18px; flex-wrap: wrap; margin: 18px 0 0; }
+    .types label { display: inline-flex; gap: 7px; align-items: center; cursor: pointer; }
+    button {
+      border: 0;
+      border-radius: 9px;
+      padding: 10px 18px;
+      background: var(--accent);
+      color: #fff;
+      font: inherit;
+      cursor: pointer;
+    }
+    button:disabled { background: #a8b3c7; cursor: not-allowed; }
+    button.secondary { background: #eef2f7; color: var(--text); }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
+    .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .stat { border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+    .stat .num { font-size: 24px; line-height: 1.2; }
+    .stat .label { color: var(--muted); font-size: 13px; }
+    .ok { color: var(--ok); }
+    .warn { color: var(--warn); }
+    .danger { color: var(--danger); }
+    pre {
+      max-height: 240px;
+      overflow: auto;
+      padding: 13px;
+      border-radius: 9px;
+      background: #0f172a;
+      color: #dbe4f0;
+      font-size: 12px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+    .note { color: var(--muted); font-size: 13px; }
+    ul { padding-left: 20px; margin: 10px 0 0; }
+    li { margin: 4px 0; }
+    .hidden { display: none; }
+    @media (max-width: 640px) {
+      main { margin-top: 28px; }
+      .stats { grid-template-columns: repeat(2, 1fr); }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Simple Live Rust 导入转换</h1>
+  <p class="sub">把 Flutter 版导出的完整配置包，转换成 Rust 桌面版关注页可识别的 JSON 数组。文件只在当前浏览器内处理，不会上传。</p>
+
+  <section class="card">
+    <label class="drop" id="drop">
+      <div>点击选择，或把 SimpleLive_Profile_*.json 拖到这里</div>
+      <div class="name" id="fileName">支持 1.13.x 导出的配置 JSON，也支持单独的关注/历史数组</div>
+      <input id="file" type="file" accept=".json,application/json">
+    </label>
+    <div class="types">
+      <label><input type="radio" name="kind" value="favorites" checked> 关注列表</label>
+      <label><input type="radio" name="kind" value="history"> 观看记录</label>
+    </div>
+    <div class="actions">
+      <button id="download" disabled>下载转换后的 JSON</button>
+      <button id="reset" class="secondary hidden">重新选择</button>
+    </div>
+  </section>
+
+  <section class="card hidden" id="resultCard">
+    <div class="stats">
+      <div class="stat"><div class="num" id="total">0</div><div class="label">原始记录</div></div>
+      <div class="stat"><div class="num ok" id="accepted">0</div><div class="label">可导入</div></div>
+      <div class="stat"><div class="num warn" id="skipped">0</div><div class="label">跳过</div></div>
+      <div class="stat"><div class="num" id="size">0 KB</div><div class="label">输出大小</div></div>
+    </div>
+    <div id="messages"></div>
+    <div class="actions">
+      <button id="download2">下载文件</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="note">
+      <div>转换规则与限制</div>
+      <ul>
+        <li>Rust 桌面版当前只接受 bilibili、huya、douyu、douyin；快手等平台记录会被跳过。</li>
+        <li>Rust 版每个主播只有一个分组。Flutter 端的多标签会优先选择标签关系中的第一个主标签，不会生成第二套标签。</li>
+        <li>账号、Cookie、设置、WebDAV 和局域网同步信息不会写入转换结果。</li>
+        <li>如果需要观看记录，请选择“观看记录”后单独导出；关注和历史是两个导入入口。</li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<script src="./converter.js"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let currentText = '';
+  let currentName = 'SimpleLive';
+  let currentResult = null;
+
+  const reasonText = {
+    unsupported_site: 'Rust 端暂不支持该站点',
+    invalid_room_id: '房间号包含不支持的字符',
+    invalid_record: '记录格式无效',
+    invalid_update_time: '观看时间无效',
+    duplicate: '重复的站点和房间号',
+  };
+
+  function formatSize(bytes) {
+    return bytes >= 1024 * 1024 ? (bytes / 1024 / 1024).toFixed(2) + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB';
+  }
+
+  function render() {
+    if (!currentText) return;
+    const kind = document.querySelector('input[name="kind"]:checked').value;
+    try {
+      currentResult = SimpleLiveRustConverter.convertText(currentText, { kind });
+    } catch (error) {
+      $('resultCard').classList.remove('hidden');
+      $('messages').innerHTML = '<p class="danger">' + error.message + '</p>';
+      $('download').disabled = true;
+      $('download2').disabled = true;
+      return;
+    }
+
+    $('resultCard').classList.remove('hidden');
+    $('total').textContent = currentResult.total;
+    $('accepted').textContent = currentResult.accepted;
+    $('skipped').textContent = currentResult.skipped;
+    $('size').textContent = formatSize(currentResult.bytes);
+    $('download').disabled = currentResult.accepted === 0 || currentResult.tooLarge;
+    $('download2').disabled = $('download').disabled;
+
+    const items = [];
+    if (currentResult.tooLarge) items.push('<li class="danger">输出超过 Rust 端 8 MiB 限制，需要减少记录后再导入。</li>');
+    if (currentResult.fixedId) items.push('<li>已按 siteId_roomId 修正 ' + currentResult.fixedId + ' 条记录的 id。</li>');
+    if (currentResult.omittedTime) items.push('<li>' + currentResult.omittedTime + ' 条无效或缺失的关注时间不会写入，不影响导入。</li>');
+    if (currentResult.multiTagUsers) items.push('<li class="warn">' + currentResult.multiTagUsers + ' 个主播存在多个标签；Rust 端仅支持单分组，已选择一个主标签。</li>');
+    if (currentResult.skipped) {
+      const detail = Object.entries(currentResult.reasons)
+        .map(([key, count]) => (reasonText[key] || key) + ' ' + count + ' 条')
+        .join('；');
+      items.push('<li class="warn">跳过记录：' + detail + '。</li>');
+    }
+    if (!items.length) items.push('<li class="ok">所有记录均符合当前转换规则。</li>');
+    $('messages').innerHTML = '<ul>' + items.join('') + '</ul>';
+  }
+
+  function download() {
+    if (!currentResult || currentResult.accepted === 0) return;
+    const kindName = currentResult.kind === 'history' ? 'history' : 'favorites';
+    const base = currentName.replace(/\.json$/i, '');
+    const blob = new Blob([currentResult.json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = base + '-rust-' + kindName + '.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function loadFile(file) {
+    if (!file) return;
+    currentName = file.name;
+    $('fileName').textContent = file.name;
+    currentText = await file.text();
+    $('reset').classList.remove('hidden');
+    render();
+  }
+
+  $('file').addEventListener('change', (e) => loadFile(e.target.files[0]));
+  $('drop').addEventListener('dragover', (e) => { e.preventDefault(); $('drop').classList.add('drag'); });
+  $('drop').addEventListener('dragleave', () => $('drop').classList.remove('drag'));
+  $('drop').addEventListener('drop', (e) => {
+    e.preventDefault();
+    $('drop').classList.remove('drag');
+    loadFile(e.dataTransfer.files[0]);
+  });
+  document.querySelectorAll('input[name="kind"]').forEach((input) => input.addEventListener('change', render));
+  $('download').addEventListener('click', download);
+  $('download2').addEventListener('click', download);
+  $('reset').addEventListener('click', () => {
+    currentText = '';
+    currentResult = null;
+    $('file').value = '';
+    $('fileName').textContent = '支持 1.13.x 导出的配置 JSON，也支持单独的关注/历史数组';
+    $('resultCard').classList.add('hidden');
+    $('reset').classList.add('hidden');
+    $('download').disabled = true;
+  });
+</script>
+</body>
+</html>
