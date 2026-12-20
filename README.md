@@ -22,9 +22,10 @@
 node convert-cli.js "SimpleLive_Profile.json"
 node convert-cli.js "SimpleLive_Profile.json" "favorites.json"
 node convert-cli.js "SimpleLive_Profile.json" "history.json" --history
+node convert-cli.js "SimpleLive_Profile.json" "keywords.json" --keywords
 ```
 
-默认输出关注列表；加 `--history` 输出观看记录。
+默认输出关注列表；`--history` 输出观看记录，`--keywords` 输出弹幕屏蔽词。
 
 ## 转换规则
 
@@ -49,3 +50,12 @@ Flutter 端的多标签关系无法无损迁移到当前 Rust 版本。
 ## 观看记录
 
 关注和历史是两个独立入口。需要迁移观看记录时，在页面中切换到“观看记录”，或命令行加 `--history`。
+
+## 屏蔽词
+
+屏蔽词从 `danmuShield.keywords` 中提取，输出 Rust 端可导入的字符串数组。
+
+- 自动去重、去除首尾空白，并跳过空词、含控制字符或超过 64 个 UTF-16 单元的词。
+- 最多保留 256 个；普通词优先保留，正则格式的词排在普通词之后，再按原顺序截取。
+- `/正则表达式/` 只去掉首尾 `/` 分隔符。Rust 端按普通文本子串匹配，不支持正则语法。
+- 屏蔽用户、按平台屏蔽的用户关系和屏蔽词预设不会迁移。

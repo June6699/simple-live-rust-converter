@@ -94,17 +94,18 @@
 <body>
 <main>
   <h1>Simple Live Rust 导入转换</h1>
-  <p class="sub">把 Flutter 版导出的完整配置包，转换成 Rust 桌面版关注页可识别的 JSON 数组。文件只在当前浏览器内处理，不会上传。</p>
+  <p class="sub">把 Flutter 版导出的完整配置包，转换成 Rust 桌面版可导入的关注、观看记录或屏蔽词 JSON。文件只在当前浏览器内处理，不会上传。</p>
 
   <section class="card">
     <label class="drop" id="drop">
       <div>点击选择，或把 SimpleLive_Profile_*.json 拖到这里</div>
-      <div class="name" id="fileName">支持 1.13.x 导出的配置 JSON，也支持单独的关注/历史数组</div>
+      <div class="name" id="fileName">支持 1.13.x 导出的配置 JSON，也支持单独的关注、历史或屏蔽词数组</div>
       <input id="file" type="file" accept=".json,application/json">
     </label>
     <div class="types">
       <label><input type="radio" name="kind" value="favorites" checked> 关注列表</label>
       <label><input type="radio" name="kind" value="history"> 观看记录</label>
+      <label><input type="radio" name="kind" value="keywords"> 屏蔽词</label>
     </div>
     <div class="actions">
       <button id="download" disabled>下载转换后的 JSON</button>
@@ -114,10 +115,10 @@
 
   <section class="card hidden" id="resultCard">
     <div class="stats">
-      <div class="stat"><div class="num" id="total">0</div><div class="label">原始记录</div></div>
-      <div class="stat"><div class="num ok" id="accepted">0</div><div class="label">可导入</div></div>
-      <div class="stat"><div class="num warn" id="skipped">0</div><div class="label">跳过</div></div>
-      <div class="stat"><div class="num" id="size">0 KB</div><div class="label">输出大小</div></div>
+      <div class="stat"><div class="num" id="total">0</div><div class="label" id="totalLabel">原始记录</div></div>
+      <div class="stat"><div class="num ok" id="accepted">0</div><div class="label" id="acceptedLabel">可导入</div></div>
+      <div class="stat"><div class="num warn" id="skipped">0</div><div class="label" id="skippedLabel">跳过</div></div>
+      <div class="stat"><div class="num" id="size">0 KB</div><div class="label" id="sizeLabel">输出大小</div></div>
     </div>
     <div id="messages"></div>
     <div class="actions">
@@ -132,7 +133,9 @@
         <li>Rust 桌面版当前只接受 bilibili、huya、douyu、douyin；快手等平台记录会被跳过。</li>
         <li>Rust 版每个主播只有一个分组。Flutter 端的多标签会优先选择标签关系中的第一个主标签，不会生成第二套标签。</li>
         <li>账号、Cookie、设置、WebDAV 和局域网同步信息不会写入转换结果。</li>
-        <li>如果需要观看记录，请选择“观看记录”后单独导出；关注和历史是两个导入入口。</li>
+        <li>如果需要观看记录或屏蔽词，请切换到对应类型后单独导出；它们在 Rust 端是不同导入入口。</li>
+        <li>屏蔽词只迁移弹幕关键词，不迁移屏蔽用户和屏蔽词预设；最多保留 256 个，普通词优先，正则格式排在最后。</li>
+        <li>Flutter 的 <code>/正则/</code> 会去掉首尾斜杠并按普通文本迁移；Rust 端不支持正则匹配。</li>
       </ul>
     </div>
   </section>
@@ -150,7 +153,9 @@
     invalid_room_id: '房间号包含不支持的字符',
     invalid_record: '记录格式无效',
     invalid_update_time: '观看时间无效',
-    duplicate: '重复的站点和房间号',
+    invalid_keyword: '空词、超长或含控制字符',
+    keyword_limit: '超过 Rust 端数量或体积上限',
+    duplicate: '重复内容',
   };
 
   function formatSize(bytes) {
@@ -170,16 +175,37 @@
       return;
     }
 
+    const isKeywords = kind === 'keywords';
     $('resultCard').classList.remove('hidden');
     $('total').textContent = currentResult.total;
     $('accepted').textContent = currentResult.accepted;
     $('skipped').textContent = currentResult.skipped;
     $('size').textContent = formatSize(currentResult.bytes);
+    $('totalLabel').textContent = isKeywords ? '原始词数' : '原始记录';
+    $('acceptedLabel').textContent = isKeywords ? '可导入词数' : '可导入';
+    $('skippedLabel').textContent = isKeywords ? '跳过/截断' : '跳过';
+    $('sizeLabel').textContent = isKeywords ? 'Rust 上限 64 KiB' : 'Rust 单文件上限 8 MiB';
     $('download').disabled = currentResult.accepted === 0 || currentResult.tooLarge;
     $('download2').disabled = $('download').disabled;
 
     const items = [];
-    if (currentResult.tooLarge) items.push('<li class="danger">输出超过 Rust 端 8 MiB 限制，需要减少记录后再导入。</li>');
+    if (currentResult.tooLarge) {
+      items.push('<li class="danger">' + (isKeywords
+        ? '输出超过 Rust 屏蔽词文件 64 KiB 限制，需要减少屏蔽词后再导入。'
+        : '输出超过 Rust 端 8 MiB 限制，需要减少记录后再导入。') + '</li>');
+    }
+    if (currentResult.regexConverted) {
+      items.push('<li class="warn">' + currentResult.regexConverted + ' 个正则格式已去掉首尾 /；Rust 端只按普通文本匹配，不支持正则语法。</li>');
+    }
+    if (currentResult.truncated) {
+      items.push('<li class="warn">已按“普通词优先、正则词靠后”的顺序截取，' + currentResult.truncated + ' 个词未写入。</li>');
+    }
+    if (currentResult.excludedUsers) {
+      items.push('<li>' + currentResult.excludedUsers + ' 个屏蔽用户不会迁移；Rust 屏蔽词入口只接收弹幕关键词。</li>');
+    }
+    if (currentResult.excludedPresets) {
+      items.push('<li>' + currentResult.excludedPresets + ' 个屏蔽词预设不会迁移。</li>');
+    }
     if (currentResult.fixedId) items.push('<li>已按 siteId_roomId 修正 ' + currentResult.fixedId + ' 条记录的 id。</li>');
     if (currentResult.omittedTime) items.push('<li>' + currentResult.omittedTime + ' 条无效或缺失的关注时间不会写入，不影响导入。</li>');
     if (currentResult.multiTagUsers) items.push('<li class="warn">' + currentResult.multiTagUsers + ' 个主播存在多个标签；Rust 端仅支持单分组，已选择一个主标签。</li>');
@@ -195,7 +221,11 @@
 
   function download() {
     if (!currentResult || currentResult.accepted === 0) return;
-    const kindName = currentResult.kind === 'history' ? 'history' : 'favorites';
+    const kindName = {
+      history: 'history',
+      keywords: 'keywords',
+      favorites: 'favorites',
+    }[currentResult.kind] || 'favorites';
     const base = currentName.replace(/\.json$/i, '');
     const blob = new Blob([currentResult.json], { type: 'application/json;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -230,7 +260,7 @@
     currentText = '';
     currentResult = null;
     $('file').value = '';
-    $('fileName').textContent = '支持 1.13.x 导出的配置 JSON，也支持单独的关注/历史数组';
+    $('fileName').textContent = '支持 1.13.x 导出的配置 JSON，也支持单独的关注、历史或屏蔽词数组';
     $('resultCard').classList.add('hidden');
     $('reset').classList.add('hidden');
     $('download').disabled = true;
